@@ -3,18 +3,13 @@ local mr = require 'mason-registry'
 
 local mlsp, mnls, mdap
 
----@module "mason.version"
-local mason_version = require 'mason.version'
+local IS_V1 = require('mason.version').MAJOR_VERSION == 1
 
----@type number
-local major_version = mason_version.MAJOR_VERSION
-
----@type boolean
-local IS_V1 = major_version == 1
-
----@alias MasonToolOptions { ['auto_update']?: boolean, ['version']?: string, ['condition']?: fun(): boolean }
----@alias PkgOptsWithMasonToolOpts PackageInstallOpts | MasonToolOptions
----@alias MasonToolEntry string | PkgOptsWithMasonToolOpts
+---@class MasonToolOptions : PackageInstallOpts
+---@field [1] string Mason package name or integration alias
+---@field auto_update? boolean Override the startup update policy
+---@field condition? fun(): boolean Check this entry only when true
+---@alias MasonToolEntry string | MasonToolOptions
 
 ---@class MasonToolInstallerSettings
 ---@field ensure_installed MasonToolEntry[] List of tools to install
@@ -44,6 +39,7 @@ local SETTINGS = {
 }
 
 local setup_integrations = function()
+  mlsp, mnls, mdap = nil, nil, nil
   if SETTINGS.integrations['mason-lspconfig'] then
     local ok_mlsp, mlsp_mod = pcall(require, 'mason-lspconfig')
     if ok_mlsp then
@@ -71,18 +67,18 @@ end
 
 ---@param settings MasonToolInstallerSettings
 local setup = function(settings)
-  SETTINGS = vim.tbl_deep_extend('force', SETTINGS, settings)
+  local config = vim.tbl_deep_extend('force', SETTINGS, settings or {})
   ---@type {}
   local validators = {
-    ensure_installed = { SETTINGS.ensure_installed, 'table', true },
-    auto_update = { SETTINGS.auto_update, 'boolean', true },
-    run_on_start = { SETTINGS.run_on_start, 'boolean', true },
-    start_delay = { SETTINGS.start_delay, 'number', true },
-    debounce_hours = { SETTINGS.debounce_hours, 'number', true },
-    integrations = { SETTINGS.integrations, 'table', true },
-    ['mason-lspconfig'] = { SETTINGS.integrations['mason-lspconfig'], 'boolean', true },
-    ['mason-null-ls'] = { SETTINGS.integrations['mason-null-ls'], 'boolean', true },
-    ['mason-nvim-dap'] = { SETTINGS.integrations['mason-nvim-dap'], 'boolean', true },
+    ensure_installed = { config.ensure_installed, 'table', true },
+    auto_update = { config.auto_update, 'boolean', true },
+    run_on_start = { config.run_on_start, 'boolean', true },
+    start_delay = { config.start_delay, 'number', true },
+    debounce_hours = { config.debounce_hours, 'number', true },
+    integrations = { config.integrations, 'table', true },
+    ['mason-lspconfig'] = { config.integrations['mason-lspconfig'], 'boolean', true },
+    ['mason-null-ls'] = { config.integrations['mason-null-ls'], 'boolean', true },
+    ['mason-nvim-dap'] = { config.integrations['mason-nvim-dap'], 'boolean', true },
   }
   if vim.fn.has 'nvim-0.11.0' == 1 then
     for key, value in pairs(validators) do
@@ -91,298 +87,305 @@ local setup = function(settings)
   else
     vim.validate(validators)
   end
+  for _, entry in pairs(config.ensure_installed) do
+    local name = type(entry) == 'table' and entry[1] or entry
+    assert(type(name) == 'string' and name ~= '', 'ensure_installed entries must contain a package name')
+  end
+  SETTINGS = config
   setup_integrations()
 end
 
-local debounce_file = vim.fn.stdpath 'data' .. '/mason-tool-installer-debounce'
-
-local read_last_timestamp = function()
-  local f = io.open(debounce_file)
-  if f ~= nil then
-    local last = f:read()
-    f:close()
+local function read_timestamp(path)
+  local file = io.open(path)
+  if file then
+    local last = tonumber(file:read '*l')
+    file:close()
     return last
   end
-  return nil
 end
 
-local write_new_timestamp = function()
-  local f = assert(io.open(debounce_file, 'w+'))
-  f:write(os.time())
-  f:close()
+local function can_run(hours)
+  local dir = vim.fn.stdpath(vim.fn.has 'nvim-0.8' == 1 and 'state' or 'data')
+  local filename = '/mason-tool-installer-debounce'
+  local last = read_timestamp(dir .. filename) or read_timestamp(vim.fn.stdpath 'data' .. filename)
+  local now = os.time()
+  if last and now >= last and now - last < hours * 3600 then
+    return false
+  end
+
+  -- The timestamp is best effort. An inaccessible state directory should not prevent a check.
+  pcall(vim.fn.mkdir, dir, 'p')
+  local file = io.open(dir .. filename, 'w')
+  if file then
+    file:write(tostring(now))
+    file:close()
+  end
+  return true
 end
 
-local can_run = function(hours)
-  local last = read_last_timestamp()
-  if last == nil then
-    write_new_timestamp()
-    return true
-  end
-  if (os.time() - last) > hours * 3600 then
-    write_new_timestamp()
-    return true
-  end
-  return false
-end
-
----@param msg string
-local show = vim.schedule_wrap(function(msg)
-  vim.notify(msg, vim.log.levels.INFO, { title = 'mason-tool-installer' })
-end)
-
----@param msg string
-local show_error = vim.schedule_wrap(function(msg)
-  vim.notify(msg, vim.log.levels.ERROR, { title = 'mason-tool-installer' })
-end)
-
-local installed = false
-local installed_packages = {}
----@param p Package
----@param opts PackageInstallOpts
----@param on_close fun(): boolean The function returns a boolean
-local do_install = function(p, opts, on_close)
-  local version = opts.version
-  if version ~= nil then
-    show(string.format('%s: updating to %s', p.name, version))
-  else
-    show(string.format('%s: installing', p.name))
-  end
-  p:once('install:success', function()
-    show(string.format('%s: successfully installed', p.name))
-  end)
-  p:once('install:failed', function()
-    show_error(string.format('%s: failed to install', p.name))
-  end)
-  if not installed then
-    installed = true
-    vim.schedule(function()
-      vim.api.nvim_exec_autocmds('User', {
-        pattern = 'MasonToolsStartingInstall',
-      })
-    end)
-  end
-  table.insert(installed_packages, p.name)
-  if IS_V1 then
-    p:install(opts):once('closed', vim.schedule_wrap(on_close))
-  else
-    if not p:is_installing() then
-      p:install(opts, vim.schedule_wrap(on_close))
+-- Refresh the mapping once per command. Mason's registry can change between runs.
+local function name_mapper()
+  local lsp_names
+  return function(name)
+    if mlsp then
+      if not lsp_names then
+        local mappings = mlsp.get_mappings()
+        lsp_names = mappings.lspconfig_to_package or mappings.lspconfig_to_mason
+      end
+      name = lsp_names[name] or name
     end
-  end
-end
-
-local mlsp_get_mappings_cache
-local map_name = function(name)
-  if mlsp then
-    if IS_V1 then
-      name = mlsp.get_mappings().lspconfig_to_mason[name] or name
-    elseif mlsp_get_mappings_cache then
-      name = mlsp_get_mappings_cache.lspconfig_to_package[name] or name
-    else
-      mlsp_get_mappings_cache = mlsp.get_mappings()
-      name = mlsp_get_mappings_cache.lspconfig_to_package[name] or name
+    if mnls then
+      name = mnls.getPackageFromNullLs(name) or name
     end
+    if mdap then
+      name = mdap.nvim_dap_to_package[name] or name
+    end
+    return name
   end
-  if mnls then
-    name = mnls.getPackageFromNullLs(name) or name
-  end
-  if mdap then
-    name = mdap.nvim_dap_to_package[name] or name
-  end
-  return name
 end
 
-local check_install = function(force_update, sync)
-  sync = sync or false
-  if not force_update and SETTINGS.debounce_hours ~= nil and not can_run(SETTINGS.debounce_hours) then
+local function notify(message, level)
+  vim.notify(message, level or vim.log.levels.INFO, { title = 'mason-tool-installer' })
+end
+
+local option_keys = { 'version', 'debug', 'target', 'force', 'strict', 'location' }
+
+-- v1 signals the outcome on the package. Remove the other listener as soon as either fires.
+local function install(pkg, opts, callback)
+  if not IS_V1 then
+    pkg:install(opts, callback)
     return
   end
-  installed = false -- reset for triggered events
-  installed_packages = {} -- reset
-  local completed = 0
-  local total = vim.tbl_count(SETTINGS.ensure_installed)
-  local all_completed = false
-
-  ---@type fun()
-  local on_close = function()
-    completed = completed + 1
-    if completed >= total then
-      local event = {
-        pattern = 'MasonToolsUpdateCompleted',
-      }
-      if vim.fn.has 'nvim-0.8' == 1 then
-        event.data = installed_packages
-      end
-      vim.api.nvim_exec_autocmds('User', event)
-      all_completed = true
-    end
+  local success, failure
+  success = function()
+    pkg:off('install:failed', failure)
+    callback(true)
   end
-
-  ---@type fun()
-  local ensure_installed = function()
-    for _, item in pairs(SETTINGS.ensure_installed) do
-      ---@type PackageInstallOpts
-      local opts = {}
-      ---@type string
-      local name
-      ---@type string
-      local version
-      ---@type boolean
-      local auto_update
-      ---@type fun(): boolean
-      local condition
-
-      if type(item) == 'table' then
-        name = item[1]
-        version = item.version
-        auto_update = item.auto_update
-        condition = item.condition
-        opts = vim.tbl_extend('force', opts, item)
-
-        local package_install_options = { 'version', 'debug', 'target', 'force', 'strict', 'location' }
-
-        local allow = {}
-        for _, k in ipairs(package_install_options) do
-          allow[k] = true
-        end
-
-        local function filter_keys(tbl, allowset)
-          local out = {}
-          for k, v in pairs(tbl) do
-            -- keep only string keys that are in the allow-list
-            if type(k) == 'string' and allowset[k] then
-              out[k] = v
-            end
-          end
-          return out
-        end
-
-        opts = filter_keys(opts, allow)
-      else
-        name = item
-      end
-
-      if condition ~= nil and not condition() then
-        vim.schedule(on_close)
-      else
-        name = map_name(name)
-        local p = mr.get_package(name)
-        if p:is_installed() then
-          if version ~= nil then
-            if IS_V1 then
-              p:get_installed_version(function(ok, installed_version)
-                if ok and installed_version ~= version then
-                  do_install(p, vim.tbl_extend('keep', { version = version }, opts), on_close)
-                else
-                  vim.schedule(on_close)
-                end
-              end)
-            else
-              local installed_version = p:get_installed_version()
-              if installed_version ~= version then
-                do_install(p, vim.tbl_extend('keep', { version = version }, opts), on_close)
-              else
-                vim.schedule(on_close)
-              end
-            end
-          elseif
-            force_update or (force_update == nil and (auto_update or (auto_update == nil and SETTINGS.auto_update)))
-          then
-            if IS_V1 then
-              p:check_new_version(function(ok, version_info)
-                if ok then
-                  do_install(p, vim.tbl_extend('keep', version_info, opts), on_close)
-                else
-                  vim.schedule(on_close)
-                end
-              end)
-            else
-              local latest_version = p:get_latest_version()
-              local installed_version = p:get_installed_version()
-              if latest_version ~= installed_version then
-                do_install(p, vim.tbl_extend('keep', { version = latest_version }, opts), on_close)
-              else
-                vim.schedule(on_close)
-              end
-            end
-          else
-            vim.schedule(on_close)
-          end
-        else
-          name = map_name(name)
-          local p = mr.get_package(name)
-          if p:is_installed() then
-            if version ~= nil then
-              p:get_installed_version(function(ok, installed_version)
-                if ok and installed_version ~= version then
-                  do_install(p, opts, on_close)
-                else
-                  vim.schedule(on_close)
-                end
-              end)
-            elseif
-              force_update or (force_update == nil and (auto_update or (auto_update == nil and SETTINGS.auto_update)))
-            then
-              p:check_new_version(function(ok, version)
-                if ok then
-                  do_install(p, opts, on_close)
-                else
-                  vim.schedule(on_close)
-                end
-              end)
-            else
-              vim.schedule(on_close)
-            end
-          else
-            do_install(p, opts, on_close)
-          end
-        end
-      end
-    end
+  failure = function(handle)
+    pkg:off('install:success', success)
+    local stderr = handle.stdio.buffers.stderr
+    local last_line = table.concat(stderr):match '([^\r\n]+)[\r\n]*$'
+    callback(false, last_line or 'see :MasonLog')
   end
+  pkg:once('install:success', success)
+  pkg:once('install:failed', failure)
+  local ok, err = pcall(pkg.install, pkg, opts)
+  if not ok then
+    pkg:off('install:success', success)
+    pkg:off('install:failed', failure)
+    error(err)
+  end
+end
 
-  if mr.refresh then
-    mr.refresh(ensure_installed)
+-- Resolve the desired version without changing the user's options table.
+local function check_version(pkg, opts, update, decide)
+  if not pkg:is_installed(opts.location) then
+    return decide(true)
+  end
+  if not opts.version and not update then
+    return decide(false)
+  end
+  if not IS_V1 then
+    local desired = opts.version or pkg:get_latest_version()
+    return decide(pkg:get_installed_version(opts.location) ~= desired, desired)
+  end
+  if opts.version then
+    pkg:get_installed_version(function(ok, current)
+      decide(ok and current ~= opts.version, opts.version, not ok and current or nil)
+    end)
   else
-    ensure_installed()
+    pkg:check_new_version(function(ok, info)
+      -- v1 also returns false when the package is already current.
+      decide(ok, ok and info.latest_version or nil)
+    end)
+  end
+end
+
+local function ensure_package(pkg, opts, update, start, finish)
+  local function guarded(fn)
+    return function(...)
+      local ok, err = pcall(fn, ...)
+      if not ok then
+        finish(nil, pkg.name .. ': ' .. tostring(err))
+      end
+    end
   end
 
-  if sync then
-    while true do
-      vim.wait(10000, function()
-        return all_completed
+  local check
+  local function wait_for_install()
+    local handle = IS_V1 and pkg:get_handle() or pkg:get_install_handle()
+    local active = handle:or_else(nil)
+    if active and not active:is_closed() then
+      active:once('closed', vim.schedule_wrap(check))
+      return true
+    end
+  end
+
+  local function decide(needed, version, err)
+    if err then
+      return finish(nil, pkg.name .. ': ' .. tostring(err))
+    end
+    if not needed then
+      return finish()
+    end
+    -- v1 version checks can yield while another caller starts an installation.
+    if IS_V1 and wait_for_install() then
+      return
+    end
+    -- Mason v2 promotes a staged install by uninstalling the global copy, even for a custom destination.
+    if not IS_V1 and opts.location and pkg:is_installed() then
+      local global = require('mason-core.installer.InstallLocation').global()
+      if opts.location:get_dir() ~= global:get_dir() then
+        return finish(nil, pkg.name .. ': installing at this location would remove the global Mason installation')
+      end
+    end
+    opts.version = version or opts.version
+    start()
+    notify(opts.version and ('%s: installing %s'):format(pkg.name, opts.version) or pkg.name .. ': installing')
+    install(
+      pkg,
+      opts,
+      vim.schedule_wrap(function(ok, reason)
+        if ok then
+          finish(pkg.name)
+        else
+          finish(nil, ('%s: failed to install (%s)'):format(pkg.name, tostring(reason)))
+        end
       end)
-      if all_completed then
+    )
+  end
+
+  -- Another entry, command, or Mason itself may already be installing this package.
+  -- Recheck the receipt after it finishes, including the requested location and pin.
+  check = guarded(function()
+    if not wait_for_install() then
+      check_version(pkg, opts, update, guarded(decide))
+    end
+  end)
+  check()
+end
+
+---@param force_update? boolean true for Update, false for Install, nil for startup policy
+---@param sync? boolean Wait for this run's registry and package callbacks
+local function check_install(force_update, sync)
+  local settings = SETTINGS
+  local entries = settings.ensure_installed
+  local remaining = vim.tbl_count(entries)
+  local installed, started, failed, done = {}, false, false, false
+  local map_name = name_mapper()
+
+  local function complete()
+    done = true
+    if force_update ~= nil and not started and not failed then
+      notify 'No tools were installed or updated.'
+    end
+    local event = { pattern = 'MasonToolsUpdateCompleted' }
+    if vim.fn.has 'nvim-0.8' == 1 then
+      event.data = installed
+    end
+    vim.api.nvim_exec_autocmds('User', event)
+  end
+
+  local function start()
+    if not started then
+      started = true
+      vim.api.nvim_exec_autocmds('User', { pattern = 'MasonToolsStartingInstall' })
+    end
+  end
+
+  local function finish(name, err)
+    if err then
+      failed = true
+      notify(tostring(err), vim.log.levels.ERROR)
+    elseif name then
+      table.insert(installed, name)
+      notify(name .. ': successfully installed')
+    end
+    remaining = remaining - 1
+    if remaining == 0 then
+      complete()
+    end
+  end
+
+  local function check_entry(item)
+    local name, opts, update = item, {}, settings.auto_update
+    if type(item) == 'table' then
+      name = item[1]
+      if item.condition and not item.condition() then
+        return finish()
+      end
+      if item.auto_update ~= nil then
+        update = item.auto_update
+      end
+      for _, key in ipairs(option_keys) do
+        opts[key] = item[key]
+      end
+    end
+    if force_update ~= nil then
+      update = force_update
+    end
+
+    local pkg = mr.get_package(map_name(name))
+    ensure_package(pkg, opts, update, start, finish)
+  end
+
+  local function run(ok, err)
+    if ok == false then
+      failed = true
+      notify('Registry refresh failed: ' .. vim.inspect(err), vim.log.levels.ERROR)
+    end
+    -- A failed refresh can still leave a usable local registry.
+    for _, item in pairs(entries) do
+      local checked, message = pcall(check_entry, item)
+      if not checked then
+        finish(nil, message)
+      end
+    end
+  end
+
+  if remaining == 0 then
+    complete()
+  elseif mr.refresh then
+    mr.refresh(vim.schedule_wrap(run))
+  else
+    vim.schedule(run)
+  end
+  if sync then
+    while not done do
+      local _, reason = vim.wait(10000, function()
+        return done
+      end)
+      if reason == -2 then
         break
       end
     end
   end
 end
 
-local run_on_start = function()
+local function run_on_start()
   if SETTINGS.run_on_start then
-    vim.defer_fn(check_install, SETTINGS.start_delay or 0)
+    vim.defer_fn(function()
+      if SETTINGS.debounce_hours == nil or can_run(SETTINGS.debounce_hours) then
+        check_install()
+      end
+    end, SETTINGS.start_delay)
   end
 end
 
-local clean = function()
+local function clean()
   local expected = {}
-  for _, item in ipairs(SETTINGS.ensure_installed or {}) do
-    local name
-    if type(item) == 'table' then
-      name = item[1]
-    else
-      name = item
-    end
-    name = map_name(name)
-    table.insert(expected, name)
+  local map_name = name_mapper()
+  for _, item in pairs(SETTINGS.ensure_installed) do
+    expected[map_name(type(item) == 'table' and item[1] or item)] = true
   end
-
-  local all = mr.get_all_package_names()
-  for _, name in ipairs(all) do
-    if mr.is_installed(name) and not vim.tbl_contains(expected, name) then
-      vim.notify(string.format('Uninstalling %s', name), vim.log.levels.INFO, { title = 'mason-tool-installer' })
-      mr.get_package(name):uninstall()
+  for _, name in ipairs(mr.get_installed_package_names()) do
+    -- An old installation can outlive its registry entry.
+    if not expected[name] then
+      local ok, pkg = pcall(mr.get_package, name)
+      if ok then
+        notify('Uninstalling ' .. name)
+        pkg:uninstall()
+      end
     end
   end
 end
