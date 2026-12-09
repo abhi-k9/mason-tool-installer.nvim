@@ -1,6 +1,7 @@
--- From the checkout, run with each supported Mason major version on the runtime path:
+-- From the checkout, put one Mason release on the runtime path per test process.
 -- nvim --headless -u NONE -i NONE --cmd 'set rtp+=/path/to/mason.nvim' -l tests/installer.lua
 vim.opt.runtimepath:prepend '.'
+-- Give each process its own receipts, debounce stamp and package installation directory.
 local root = vim.fn.tempname()
 for _, dir in ipairs { 'data', 'state', 'cache' } do
   vim.env['XDG_' .. dir:upper() .. '_HOME'] = root .. '/' .. dir
@@ -9,6 +10,8 @@ end
 vim.fn.mkdir(vim.fn.stdpath 'state', 'p')
 
 local v1 = require('mason.version').MAJOR_VERSION == 1
+-- Mason resolves a Lua registry through require(). Seed those modules in memory
+-- so the real installer can exercise successful and failed builds without downloads.
 local index = {}
 package.loaded['test-registry'] = index
 for _, name in ipairs { 'tool', 'spare', 'broken' } do
@@ -27,6 +30,7 @@ for _, name in ipairs { 'tool', 'spare', 'broken' } do
       build = { run = name == 'broken' and 'exit 1' or 'echo installed' },
     },
   }
+  -- A v1 Lua registry supplies package objects. A v2 registry supplies their specs.
   package.loaded[module] = v1 and require('mason-core.package').new(spec) or spec
 end
 require('mason').setup { registries = { 'lua:test-registry' }, install_root_dir = root .. '/mason' }
@@ -34,6 +38,8 @@ require('mason').setup { registries = { 'lua:test-registry' }, install_root_dir 
 local installer = require 'mason-tool-installer'
 installer.setup { run_on_start = false }
 vim.cmd 'runtime plugin/mason-tool-installer.lua'
+-- Drive the public commands and capture their notifications and User events.
+-- results[n] is the successful-install list from the nth completed run.
 local results, messages, starts = {}, {}, 0
 vim.notify = function(msg)
   table.insert(messages, msg)
@@ -58,11 +64,14 @@ local function equal(expected, actual)
   )
 end
 
+-- An empty tool list still produces a completion event.
 vim.cmd 'MasonToolsInstallSync'
 equal({ {} }, results)
 equal(0, starts)
 equal('No tools were installed or updated.', messages[#messages])
 
+-- Two entries request the same pin. Only one install should be reported, even
+-- alongside a missing registry entry, a failing build and an entry skipped by its condition.
 local pin = { 'tool', version = '1.0.0' }
 installer.setup {
   ensure_installed = {
@@ -98,6 +107,8 @@ local function installed_version()
 end
 equal('1.0.0', installed_version())
 
+-- Updating a pinned tool keeps its version. Once unpinned, Install leaves it
+-- alone and Update advances it to the version advertised by the test registry.
 installer.setup { ensure_installed = { pin } }
 vim.cmd 'MasonToolsUpdateSync'
 equal({}, results[3])
@@ -153,6 +164,7 @@ assert(vim.wait(3000, function()
 end))
 assert(registry.is_installed 'tool')
 assert(registry.is_installed 'orphan')
+
 -- Mapping API shape belongs to mason-lspconfig. Either shape can accompany either Mason major.
 for _, key in ipairs { 'lspconfig_to_mason', 'lspconfig_to_package' } do
   local reads = 0
@@ -169,6 +181,8 @@ for _, key in ipairs { 'lspconfig_to_mason', 'lspconfig_to_package' } do
 end
 
 if not v1 then
+  -- A custom destination must preserve an existing global copy. With no global
+  -- copy, the custom install succeeds and a second check finds its receipt there.
   local location = require('mason-core.installer.InstallLocation'):new(root .. '/other')
   installer.setup { ensure_installed = { { 'tool', location = location } } }
   vim.cmd 'MasonToolsInstallSync'

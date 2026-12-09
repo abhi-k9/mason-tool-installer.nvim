@@ -1,3 +1,5 @@
+-- Startup checks and the Install and Update commands enter through check_install. Each invocation
+-- tracks its own entries while Mason handles the individual package installs.
 ---@module "mason-registry"
 local mr = require 'mason-registry'
 
@@ -39,6 +41,8 @@ local SETTINGS = {
 }
 
 local setup_integrations = function()
+  -- setup() can be called again with an integration disabled. Drop the old
+  -- module references, then load whichever optional plugins are enabled and available.
   mlsp, mnls, mdap = nil, nil, nil
   if SETTINGS.integrations['mason-lspconfig'] then
     local ok_mlsp, mlsp_mod = pcall(require, 'mason-lspconfig')
@@ -65,7 +69,8 @@ local setup_integrations = function()
   end
 end
 
----@param settings MasonToolInstallerSettings
+-- Merge into the current settings so a later setup() can override individual options.
+---@param settings? MasonToolInstallerSettings
 local setup = function(settings)
   local config = vim.tbl_deep_extend('force', SETTINGS, settings or {})
   ---@type {}
@@ -80,6 +85,7 @@ local setup = function(settings)
     ['mason-null-ls'] = { config.integrations['mason-null-ls'], 'boolean', true },
     ['mason-nvim-dap'] = { config.integrations['mason-nvim-dap'], 'boolean', true },
   }
+  -- Neovim 0.11 introduced the per-field form of vim.validate.
   if vim.fn.has 'nvim-0.11.0' == 1 then
     for key, value in pairs(validators) do
       vim.validate(key, value[1], value[2], value[3])
@@ -107,8 +113,10 @@ end
 local function can_run(hours)
   local dir = vim.fn.stdpath(vim.fn.has 'nvim-0.8' == 1 and 'state' or 'data')
   local filename = '/mason-tool-installer-debounce'
+  -- Honor a stamp from the old data directory until the next startup check writes a new one.
   local last = read_timestamp(dir .. filename) or read_timestamp(vim.fn.stdpath 'data' .. filename)
   local now = os.time()
+  -- A clock adjustment can leave the stamp in the future. Start a fresh interval in that case.
   if last and now >= last and now - last < hours * 3600 then
     return false
   end
@@ -123,13 +131,15 @@ local function can_run(hours)
   return true
 end
 
--- Refresh the mapping once per command. Mason's registry can change between runs.
+-- Resolve integration aliases to registry names for both installation and cleanup.
+-- Cache the LSP lookup table for this run so later runs can pick up mapping changes.
 local function name_mapper()
   local lsp_names
   return function(name)
     if mlsp then
       if not lsp_names then
         local mappings = mlsp.get_mappings()
+        -- The field name depends on the mason-lspconfig release.
         lsp_names = mappings.lspconfig_to_package or mappings.lspconfig_to_mason
       end
       name = lsp_names[name] or name
@@ -148,9 +158,11 @@ local function notify(message, level)
   vim.notify(message, level or vim.log.levels.INFO, { title = 'mason-tool-installer' })
 end
 
+-- Only these per-tool fields are passed to Mason. The installer consumes condition and auto_update itself.
 local option_keys = { 'version', 'debug', 'target', 'force', 'strict', 'location' }
 
--- v1 signals the outcome on the package. Remove the other listener as soon as either fires.
+-- Present one completion callback to the caller. Mason v2 takes it directly.
+-- On v1, detach the unused event listener so a later install cannot complete this one again.
 local function install(pkg, opts, callback)
   if not IS_V1 then
     pkg:install(opts, callback)
@@ -177,7 +189,9 @@ local function install(pkg, opts, callback)
   end
 end
 
--- Resolve the desired version without changing the user's options table.
+-- Report the install decision through decide(needed, version, err) so callers
+-- can handle both v1's callbacks and v2's immediate version lookups.
+-- Pins apply on every run. Only unpinned, already-installed tools use the update policy.
 local function check_version(pkg, opts, update, decide)
   if not pkg:is_installed(opts.location) then
     return decide(true)
@@ -202,6 +216,8 @@ local function check_version(pkg, opts, update, decide)
 end
 
 local function ensure_package(pkg, opts, update, start, finish)
+  -- A version or handle callback can run after check_entry returns. Route errors
+  -- back to this entry's finish callback so the run can still reach completion.
   local function guarded(fn)
     return function(...)
       local ok, err = pcall(fn, ...)
@@ -293,6 +309,8 @@ local function check_install(force_update, sync)
     end
   end
 
+  -- Each configured entry consumes one count, including duplicates and skips.
+  -- Only a successful install supplies a name for this run's completion event.
   local function finish(name, err)
     if err then
       failed = true
@@ -321,6 +339,7 @@ local function check_install(force_update, sync)
         opts[key] = item[key]
       end
     end
+    -- An explicit Install or Update command overrides both startup update settings.
     if force_update ~= nil then
       update = force_update
     end
@@ -350,6 +369,8 @@ local function check_install(force_update, sync)
   else
     vim.schedule(run)
   end
+  -- vim.wait processes events so scheduled callbacks can finish this run. A timeout
+  -- starts another wait interval, while a user interrupt releases the waiting command.
   if sync then
     while not done do
       local _, reason = vim.wait(10000, function()
@@ -363,6 +384,7 @@ local function check_install(force_update, sync)
 end
 
 local function run_on_start()
+  -- Apply the debounce when the delay expires. Manual commands enter check_install directly.
   if SETTINGS.run_on_start then
     vim.defer_fn(function()
       if SETTINGS.debounce_hours == nil or can_run(SETTINGS.debounce_hours) then
@@ -375,6 +397,7 @@ end
 local function clean()
   local expected = {}
   local map_name = name_mapper()
+  -- A condition can skip an install for this session. Its package is still part of the user's list.
   for _, item in pairs(SETTINGS.ensure_installed) do
     expected[map_name(type(item) == 'table' and item[1] or item)] = true
   end

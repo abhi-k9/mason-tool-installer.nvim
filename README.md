@@ -121,3 +121,42 @@ vim.api.nvim_create_autocmd('User', {
   end,
 })
 ```
+
+## Developing the plugin
+
+To trace an install from the command line to its completion event, follow these
+three files in order.
+
+1. Find `:MasonToolsInstallSync` in the plugin entry point. Its two arguments to
+   `check_install` select the update policy and whether to wait. The startup
+   hook in the same file calls `run_on_start`. [Plugin entry point](plugin/mason-tool-installer.lua)
+2. Follow `check_install` into `check_entry` for option handling and alias
+   resolution, then into `ensure_package` for version checks and installation.
+   Each entry calls `finish` for an install, skip or error. The last entry
+   triggers the completion event. [Installer module](lua/mason-tool-installer/init.lua)
+3. Find the matching command in the regression suite. It runs real Mason
+   installs against a small in-memory registry and captures the same messages
+   and events a user would see. [Installer tests](tests/installer.lua)
+
+### Running the tests
+
+From the root of this fork, use Git and Neovim 0.11.5 to run the suite against
+both Mason APIs. The following shell commands use a temporary Mason checkout.
+Each Neovim process loads one release and installs its test packages in a fresh
+temporary directory.
+
+```sh
+(
+  set -e
+  mason_dir=$(mktemp -d)
+  git clone --quiet https://github.com/mason-org/mason.nvim.git "$mason_dir"
+  for version in v1.11.0 v2.3.1; do
+    git -C "$mason_dir" checkout --quiet "$version"
+    MASON_TEST_PATH="$mason_dir" nvim --headless -u NONE -i NONE \
+      --cmd 'lua vim.opt.runtimepath:append(vim.env.MASON_TEST_PATH)' -l tests/installer.lua
+  done
+)
+```
+
+Each successful run prints `Installer regression checks passed on` followed by
+the Mason version. A failed assertion exits with a nonzero status.
