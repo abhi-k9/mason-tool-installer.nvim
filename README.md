@@ -140,21 +140,17 @@ three files in order.
 
 ### Running the tests
 
-From the root of this fork, use Git and Neovim 0.11.5 to run the suite against
-both Mason APIs. The following shell commands use a temporary Mason checkout.
-Each Neovim process loads one release and installs its test packages in a fresh
-temporary directory.
+From the root of this fork, run the suite with Neovim 0.11.5 and Mason v2.3.1,
+the release pinned in the maintainer's [Neovim configuration](https://github.com/abhi-k9/nvim-config/blob/main/lazy-lock.json).
+The test installs its packages in a fresh temporary directory.
 
 ```sh
 (
   set -e
   mason_dir=$(mktemp -d)
-  git clone --quiet https://github.com/mason-org/mason.nvim.git "$mason_dir"
-  for version in v1.11.0 v2.3.1; do
-    git -C "$mason_dir" checkout --quiet "$version"
-    MASON_TEST_PATH="$mason_dir" nvim --headless -u NONE -i NONE \
-      --cmd 'lua vim.opt.runtimepath:append(vim.env.MASON_TEST_PATH)' -l tests/installer.lua
-  done
+  git clone --quiet --depth 1 --branch v2.3.1 https://github.com/mason-org/mason.nvim.git "$mason_dir"
+  MASON_TEST_PATH="$mason_dir" nvim --headless -u NONE -i NONE \
+    --cmd 'lua vim.opt.runtimepath:append(vim.env.MASON_TEST_PATH)' -l tests/installer.lua
 )
 ```
 
