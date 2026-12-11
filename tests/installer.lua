@@ -75,7 +75,7 @@ equal('No tools were installed or updated.', messages[#messages])
 
 -- Two entries request the same pin. Only one install should be reported, even
 -- alongside a missing registry entry, a failing build and an entry skipped by its condition.
-local pin = { 'tool', version = '1.0.0' }
+local pin = { [1] = 'tool', version = '1.0.0' }
 installer.setup {
   ensure_installed = {
     pin,
@@ -83,7 +83,7 @@ installer.setup {
     'unknown',
     'broken',
     {
-      'absent',
+      [1] = 'absent',
       condition = function()
         return false
       end,
@@ -155,7 +155,7 @@ equal(1, vim.fn.filereadable(vim.fn.stdpath 'state' .. basename))
 
 -- Clean preserves disabled entries and ignores installations missing from the registry.
 installer.setup { ensure_installed = { {
-  'tool',
+  [1] = 'tool',
   condition = function()
     return false
   end,
@@ -183,21 +183,32 @@ for _, key in ipairs { 'lspconfig_to_mason', 'lspconfig_to_package' } do
   equal('No tools were installed or updated.', messages[#messages])
 end
 
+-- Changing integrations while a registry refresh is pending only affects later commands.
+local completed = #results
+vim.cmd 'MasonToolsInstall'
+installer.setup { integrations = { ['mason-lspconfig'] = false } }
+assert(vim.wait(3000, function()
+  return #results == completed + 1
+end))
+equal('No tools were installed or updated.', messages[#messages])
+vim.cmd 'MasonToolsInstallSync'
+assert(messages[#messages]:find('alias', 1, true))
+
 if not v1 then
   -- A custom destination must preserve an existing global copy. With no global
   -- copy, the custom install succeeds and a second check finds its receipt there.
   local location = require('mason-core.installer.InstallLocation'):new(root .. '/other')
-  installer.setup { ensure_installed = { { 'tool', location = location } } }
+  installer.setup { ensure_installed = { { [1] = 'tool', location = location } } }
   vim.cmd 'MasonToolsInstallSync'
   equal(nil, pkg:get_installed_version(location))
   equal('1.0.0', installed_version())
   assert(messages[#messages]:find('would remove the global Mason installation', 1, true))
 
-  installer.setup { ensure_installed = { { 'spare', location = location } } }
+  installer.setup { ensure_installed = { { [1] = 'spare', location = location } } }
   vim.cmd 'MasonToolsInstallSync'
   local spare = registry.get_package 'spare'
   equal('2.0.0', spare:get_installed_version(location))
-  assert(not spare:is_installed())
+  assert(not spare:is_installed(), 'custom install created a global copy')
   vim.cmd 'MasonToolsInstallSync'
   equal({}, results[#results])
 end

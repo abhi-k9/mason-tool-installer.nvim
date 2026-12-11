@@ -2,10 +2,7 @@ assert(vim.fn.has 'nvim-0.12' == 1, 'mason-tool-installer.nvim requires Neovim 0
 
 -- Startup checks and the Install and Update commands enter through check_install. Each invocation
 -- tracks its own entries while Mason handles the individual package installs.
----@module "mason-registry"
-local mr = require 'mason-registry'
-
-local mlsp, mnls, mdap
+local registry = require 'mason-registry'
 
 local IS_V1 = require('mason.version').MAJOR_VERSION == 1
 
@@ -42,54 +39,48 @@ local SETTINGS = {
   },
 }
 
-local setup_integrations = function()
-  -- setup() can be called again with an integration disabled. Drop the old
-  -- module references, then load whichever optional plugins are enabled and available.
-  mlsp, mnls, mdap = nil, nil, nil
-  if SETTINGS.integrations['mason-lspconfig'] then
-    local ok_mlsp, mlsp_mod = pcall(require, 'mason-lspconfig')
-    if ok_mlsp then
-      ---@module "mason-lspconfig"
-      mlsp = mlsp_mod
-    end
-  end
+local integrations = {}
 
-  if SETTINGS.integrations['mason-null-ls'] then
-    local ok_mnls, mnls_mod = pcall(require, 'mason-null-ls.mappings.source')
-    if ok_mnls then
-      ---@module "mason-null-ls.mappings.source"
-      mnls = mnls_mod
-    end
+local function optional_module(name)
+  local ok, module = pcall(require, name)
+  if ok then
+    return module
   end
+end
 
-  if SETTINGS.integrations['mason-nvim-dap'] then
-    local ok_mdap, mdap_mod = pcall(require, 'mason-nvim-dap.mappings.source')
-    if ok_mdap then
-      ---@module "mason-nvim-dap.mappings.source"
-      mdap = mdap_mod
-    end
+local function tool_name(entry)
+  if type(entry) == 'table' then
+    return entry[1]
   end
+  return entry
 end
 
 -- Merge into the current settings so a later setup() can override individual options.
 ---@param settings? MasonToolInstallerSettings
-local setup = function(settings)
+local function setup(settings)
   local config = vim.tbl_deep_extend('force', SETTINGS, settings or {})
   vim.validate('ensure_installed', config.ensure_installed, 'table')
   vim.validate('auto_update', config.auto_update, 'boolean')
   vim.validate('run_on_start', config.run_on_start, 'boolean')
   vim.validate('start_delay', config.start_delay, 'number')
   vim.validate('debounce_hours', config.debounce_hours, 'number', true)
-  vim.validate('integrations', config.integrations, 'table')
+  local enabled = config.integrations
+  vim.validate('integrations', enabled, 'table')
   for _, name in ipairs { 'mason-lspconfig', 'mason-null-ls', 'mason-nvim-dap' } do
-    vim.validate(name, config.integrations[name], 'boolean', true)
+    vim.validate(name, enabled[name], 'boolean', true)
   end
   for _, entry in pairs(config.ensure_installed) do
-    local name = type(entry) == 'table' and entry[1] or entry
+    local name = tool_name(entry)
     assert(type(name) == 'string' and name ~= '', 'ensure_installed entries must contain a package name')
   end
+
+  -- Replace the whole table so pending commands keep their original integrations.
+  integrations = {
+    lsp = enabled['mason-lspconfig'] and optional_module 'mason-lspconfig',
+    null_ls = enabled['mason-null-ls'] and optional_module 'mason-null-ls.mappings.source',
+    dap = enabled['mason-nvim-dap'] and optional_module 'mason-nvim-dap.mappings.source',
+  }
   SETTINGS = config
-  setup_integrations()
 end
 
 local function read_timestamp(path)
@@ -124,22 +115,23 @@ end
 
 -- Resolve integration aliases to registry names for both installation and cleanup.
 -- Cache the LSP lookup table for this run so later runs can pick up mapping changes.
-local function name_mapper()
+local function name_mapper(modules)
   local lsp_names
-  return function(name)
-    if mlsp then
+  return function(entry)
+    local name = tool_name(entry)
+    if modules.lsp then
       if not lsp_names then
-        local mappings = mlsp.get_mappings()
+        local mappings = modules.lsp.get_mappings()
         -- The field name depends on the mason-lspconfig release.
         lsp_names = mappings.lspconfig_to_package or mappings.lspconfig_to_mason
       end
       name = lsp_names[name] or name
     end
-    if mnls then
-      name = mnls.getPackageFromNullLs(name) or name
+    if modules.null_ls then
+      name = modules.null_ls.getPackageFromNullLs(name) or name
     end
-    if mdap then
-      name = mdap.nvim_dap_to_package[name] or name
+    if modules.dap then
+      name = modules.dap.nvim_dap_to_package[name] or name
     end
     return name
   end
@@ -279,7 +271,7 @@ local function check_install(force_update, sync)
   local entries = settings.ensure_installed
   local remaining = vim.tbl_count(entries)
   local installed, started, failed, done = {}, false, false, false
-  local map_name = name_mapper()
+  local map_name = name_mapper(integrations)
 
   local function complete()
     done = true
@@ -313,9 +305,8 @@ local function check_install(force_update, sync)
   end
 
   local function check_entry(item)
-    local name, opts, update = item, {}, settings.auto_update
+    local opts, update = {}, settings.auto_update
     if type(item) == 'table' then
-      name = item[1]
       if item.condition and not item.condition() then
         return finish()
       end
@@ -331,7 +322,7 @@ local function check_install(force_update, sync)
       update = force_update
     end
 
-    local pkg = mr.get_package(map_name(name))
+    local pkg = registry.get_package(map_name(item))
     ensure_package(pkg, opts, update, start, finish)
   end
 
@@ -351,10 +342,8 @@ local function check_install(force_update, sync)
 
   if remaining == 0 then
     complete()
-  elseif mr.refresh then
-    mr.refresh(vim.schedule_wrap(run))
   else
-    vim.schedule(run)
+    registry.refresh(vim.schedule_wrap(run))
   end
   -- vim.wait processes events so scheduled callbacks can finish this run. A timeout
   -- starts another wait interval, while a user interrupt releases the waiting command.
@@ -383,15 +372,15 @@ end
 
 local function clean()
   local expected = {}
-  local map_name = name_mapper()
+  local map_name = name_mapper(integrations)
   -- A condition can skip an install for this session. Its package is still part of the user's list.
   for _, item in pairs(SETTINGS.ensure_installed) do
-    expected[map_name(type(item) == 'table' and item[1] or item)] = true
+    expected[map_name(item)] = true
   end
-  for _, name in ipairs(mr.get_installed_package_names()) do
+  for _, name in ipairs(registry.get_installed_package_names()) do
     -- An old installation can outlive its registry entry.
     if not expected[name] then
-      local ok, pkg = pcall(mr.get_package, name)
+      local ok, pkg = pcall(registry.get_package, name)
       if ok then
         notify('Uninstalling ' .. name)
         pkg:uninstall()
