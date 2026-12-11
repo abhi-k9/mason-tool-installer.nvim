@@ -7,7 +7,8 @@ for _, dir in ipairs { 'data', 'state', 'cache' } do
   vim.env['XDG_' .. dir:upper() .. '_HOME'] = root .. '/' .. dir
 end
 
-vim.fn.mkdir(vim.fn.stdpath 'state', 'p')
+-- XDG paths changed after startup, so create Mason's log directory in the fixture.
+vim.fn.mkdir(vim.fn.stdpath 'log', 'p')
 
 local v1 = require('mason.version').MAJOR_VERSION == 1
 -- Mason resolves a Lua registry through require(). Seed those modules in memory

@@ -6,7 +6,7 @@ startup or from a Neovim command. This fork is maintained at
 
 ## Installation
 
-**Requires Neovim 0.12 or newer.** Install [mason.nvim](https://github.com/mason-org/mason.nvim)
+**Neovim 0.12 is the minimum. Neovim 0.13 is supported.** Install [mason.nvim](https://github.com/mason-org/mason.nvim)
 (v1 or v2) and call its `setup()` before configuring the installer.
 
 With lazy.nvim, this spec installs StyLua and ShellCheck on first startup:
@@ -139,7 +139,7 @@ three files in order.
 
 ### Running the tests
 
-From the root of this fork, run the suite with Neovim 0.12 or newer and Mason v2.3.1,
+From the root of this fork, run the suite on both Neovim 0.12 and 0.13 with Mason v2.3.1,
 the release pinned in the maintainer's [Neovim configuration](https://github.com/abhi-k9/nvim-config/blob/main/lazy-lock.json).
 The test installs its packages in a fresh temporary directory.
 
