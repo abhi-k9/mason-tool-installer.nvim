@@ -3,6 +3,7 @@
 if vim.g.loaded_mason_tool_installer then
   return
 end
+assert(vim.fn.has 'nvim-0.12' == 1, 'mason-tool-installer.nvim requires Neovim 0.12 or newer')
 vim.g.loaded_mason_tool_installer = true
 
 local function on_start()

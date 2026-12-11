@@ -1,4 +1,4 @@
--- From the checkout, put one Mason release on the runtime path per test process.
+-- Run on Neovim 0.12 or newer with one Mason release on the runtime path per process.
 -- nvim --headless -u NONE -i NONE --cmd 'set rtp+=/path/to/mason.nvim' -l tests/installer.lua
 vim.opt.runtimepath:prepend '.'
 -- Give each process its own receipts, debounce stamp and package installation directory.
@@ -36,6 +36,8 @@ end
 require('mason').setup { registries = { 'lua:test-registry' }, install_root_dir = root .. '/mason' }
 
 local installer = require 'mason-tool-installer'
+local valid, err = pcall(installer.setup, { integrations = 'invalid' })
+assert(not valid and tostring(err):find('integrations: expected table', 1, true), tostring(err))
 installer.setup { run_on_start = false }
 vim.cmd 'runtime plugin/mason-tool-installer.lua'
 -- Drive the public commands and capture their notifications and User events.

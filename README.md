@@ -6,9 +6,8 @@ startup or from a Neovim command. This fork is maintained at
 
 ## Installation
 
-Install [mason.nvim](https://github.com/mason-org/mason.nvim) and call its
-`setup()` before configuring the installer. Use a Neovim version supported by
-your Mason release. The installer supports Mason v1 and v2.
+**Requires Neovim 0.12 or newer.** Install [mason.nvim](https://github.com/mason-org/mason.nvim)
+(v1 or v2) and call its `setup()` before configuring the installer.
 
 With lazy.nvim, this spec installs StyLua and ShellCheck on first startup:
 
@@ -62,9 +61,9 @@ already installed by Mason.
 | `debounce_hours` | unset | Minimum hours between startup attempts. Manual commands always run. |
 | `integrations` | all enabled | Accept aliases from the installed integrations below. |
 
-The debounce timestamp lives at `stdpath('state')/mason-tool-installer-debounce`
-on Neovim 0.8 and later. An existing timestamp in `stdpath('data')` is honored
-during migration. Older Neovim versions use the data directory.
+The debounce timestamp lives at `stdpath('state')/mason-tool-installer-debounce`.
+When upgrading from an earlier plugin release, an existing timestamp in
+`stdpath('data')` is honored until the installer writes a new one.
 
 Optional integrations accept alternate names from
 [mason-lspconfig](https://github.com/mason-org/mason-lspconfig.nvim),
@@ -110,8 +109,8 @@ installation log. A sync command waits for completion even when a package fails.
 
 `MasonToolsStartingInstall` fires once when a run starts its first install.
 `MasonToolsUpdateCompleted` fires once when the check finishes, including for
-an empty list or an already up-to-date setup. On Neovim 0.8 and later its
-`data` field lists the packages this run successfully installed or updated.
+an empty list or an already up-to-date setup. Its `data` field
+lists the packages this run successfully installed or updated.
 
 ```lua
 vim.api.nvim_create_autocmd('User', {
@@ -140,7 +139,7 @@ three files in order.
 
 ### Running the tests
 
-From the root of this fork, run the suite with Neovim 0.11.5 and Mason v2.3.1,
+From the root of this fork, run the suite with Neovim 0.12 or newer and Mason v2.3.1,
 the release pinned in the maintainer's [Neovim configuration](https://github.com/abhi-k9/nvim-config/blob/main/lazy-lock.json).
 The test installs its packages in a fresh temporary directory.
 

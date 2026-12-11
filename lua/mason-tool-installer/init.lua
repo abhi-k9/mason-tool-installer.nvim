@@ -1,3 +1,5 @@
+assert(vim.fn.has 'nvim-0.12' == 1, 'mason-tool-installer.nvim requires Neovim 0.12 or newer')
+
 -- Startup checks and the Install and Update commands enter through check_install. Each invocation
 -- tracks its own entries while Mason handles the individual package installs.
 ---@module "mason-registry"
@@ -73,25 +75,14 @@ end
 ---@param settings? MasonToolInstallerSettings
 local setup = function(settings)
   local config = vim.tbl_deep_extend('force', SETTINGS, settings or {})
-  ---@type {}
-  local validators = {
-    ensure_installed = { config.ensure_installed, 'table', true },
-    auto_update = { config.auto_update, 'boolean', true },
-    run_on_start = { config.run_on_start, 'boolean', true },
-    start_delay = { config.start_delay, 'number', true },
-    debounce_hours = { config.debounce_hours, 'number', true },
-    integrations = { config.integrations, 'table', true },
-    ['mason-lspconfig'] = { config.integrations['mason-lspconfig'], 'boolean', true },
-    ['mason-null-ls'] = { config.integrations['mason-null-ls'], 'boolean', true },
-    ['mason-nvim-dap'] = { config.integrations['mason-nvim-dap'], 'boolean', true },
-  }
-  -- Neovim 0.11 introduced the per-field form of vim.validate.
-  if vim.fn.has 'nvim-0.11.0' == 1 then
-    for key, value in pairs(validators) do
-      vim.validate(key, value[1], value[2], value[3])
-    end
-  else
-    vim.validate(validators)
+  vim.validate('ensure_installed', config.ensure_installed, 'table')
+  vim.validate('auto_update', config.auto_update, 'boolean')
+  vim.validate('run_on_start', config.run_on_start, 'boolean')
+  vim.validate('start_delay', config.start_delay, 'number')
+  vim.validate('debounce_hours', config.debounce_hours, 'number', true)
+  vim.validate('integrations', config.integrations, 'table')
+  for _, name in ipairs { 'mason-lspconfig', 'mason-null-ls', 'mason-nvim-dap' } do
+    vim.validate(name, config.integrations[name], 'boolean', true)
   end
   for _, entry in pairs(config.ensure_installed) do
     local name = type(entry) == 'table' and entry[1] or entry
@@ -111,7 +102,7 @@ local function read_timestamp(path)
 end
 
 local function can_run(hours)
-  local dir = vim.fn.stdpath(vim.fn.has 'nvim-0.8' == 1 and 'state' or 'data')
+  local dir = vim.fn.stdpath 'state'
   local filename = '/mason-tool-installer-debounce'
   -- Honor a stamp from the old data directory until the next startup check writes a new one.
   local last = read_timestamp(dir .. filename) or read_timestamp(vim.fn.stdpath 'data' .. filename)
@@ -295,11 +286,7 @@ local function check_install(force_update, sync)
     if force_update ~= nil and not started and not failed then
       notify 'No tools were installed or updated.'
     end
-    local event = { pattern = 'MasonToolsUpdateCompleted' }
-    if vim.fn.has 'nvim-0.8' == 1 then
-      event.data = installed
-    end
-    vim.api.nvim_exec_autocmds('User', event)
+    vim.api.nvim_exec_autocmds('User', { pattern = 'MasonToolsUpdateCompleted', data = installed })
   end
 
   local function start()
