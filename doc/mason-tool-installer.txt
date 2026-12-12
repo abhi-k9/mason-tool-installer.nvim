@@ -1,0 +1,254 @@
+*mason-tool-installer.txt*    Install and update tools with Mason
+
+                                                   *mason-tool-installer.nvim*
+                                                        *mason-tool-installer*
+Requires Neovim 0.12.0 or newer and mason.nvim v1 or v2. Tested on Neovim
+0.12 and 0.13. Set up Mason before configuring the installer. >lua
+
+    require('mason').setup()
+    require('mason-tool-installer').setup {
+      ensure_installed = {
+        'shellcheck',
+        { 'stylua', version = '^2.0.0', auto_update = true },
+        { 'clang-format', system = true },
+      },
+    }
+<
+Run |:MasonToolsInstall| to apply changes now. Use |:MasonToolsClean| with
+`--dry-run` to preview removals.
+
+    1. Commands          |mason-tool-installer-commands|
+    2. Configuration     |mason-tool-installer-config|
+    3. Tool entries      |mason-tool-installer-tools|
+    4. Lua API           |mason-tool-installer-api|
+    5. Events            |mason-tool-installer-events|
+    6. Troubleshooting   |mason-tool-installer-health|
+
+==============================================================================
+1. Commands                                  *mason-tool-installer-commands*
+
+                                                          *:MasonToolsInstall*
+:MasonToolsInstall
+    Install missing tools and correct mismatched pins or ranges. Keep
+    installed unpinned tools and matching releases. Return immediately.
+
+                                                           *:MasonToolsUpdate*
+:MasonToolsUpdate
+    Install missing tools, update unpinned packages to the registry version
+    and choose the highest stable release in each range. Honor exact pins.
+
+                                                      *:MasonToolsInstallSync*
+:MasonToolsInstallSync
+    Run |:MasonToolsInstall| and wait for completion.
+
+                                                       *:MasonToolsUpdateSync*
+:MasonToolsUpdateSync
+    Run |:MasonToolsUpdate| and wait for completion.
+
+In a process started with --headless and no attached UI, a failed sync
+command runs |:cquit| with exit status 1. A successful command continues to
+the next argument. For example, run this from the shell with your usual
+Neovim configuration loaded. >
+
+    nvim --headless '+MasonToolsInstallSync' '+qa'
+<
+To handle errors from Lua, use |mason-tool-installer.check_install()|.
+
+                                                            *:MasonToolsClean*
+:MasonToolsClean [--dry-run]
+    Preview removals with --dry-run. Omit it to remove unlisted packages
+    from the global Mason installation. Review the preview after all calls
+    to |mason-tool-installer.register()|. Mason v2 finishes removals
+    asynchronously. Check |:messages| for each result.
+
+    WARNING: An explicit `ensure_installed = {}` makes every registered
+    global package eligible for removal.
+
+    Clean uses the cached registry. It protects every listed package,
+    including tools skipped by `condition` or `system`, and leaves custom
+    locations and unregistered packages untouched. It requires an explicit
+    list or a nonempty registration. Before any removals, it checks for
+    pending installer runs, missing registry data, unresolved names,
+    conflicting options, busy candidates and missing or invalid receipts.
+    Any of those problems cancels the entire plan.
+
+==============================================================================
+2. Configuration                               *mason-tool-installer-config*
+
+Pass a table to |mason-tool-installer.setup()|. The default settings are
+shown below. Omit `ensure_installed` if tools will be registered later. >lua
+
+    require('mason-tool-installer').setup {
+      ensure_installed = {},
+      auto_update = false,
+      run_on_start = true,
+      start_delay = 0,
+      debounce_hours = nil,
+      sync_timeout = 600000,
+      integrations = {
+        ['mason-lspconfig'] = true,
+        ['mason-null-ls'] = true,
+        ['mason-nvim-dap'] = true,
+      },
+    }
+<
+ensure_installed ~
+    List of names or tables. See |mason-tool-installer-tools|.
+
+auto_update ~
+    Enable updates on startup. A tool's own `auto_update` boolean takes
+    precedence. Manual Install and Update commands override both settings.
+    Pins and ranges apply to all commands.
+
+run_on_start, start_delay ~
+    Schedule a check at |VimEnter| or after a late plugin load. Delay the
+    check by a non-negative integer number of milliseconds. Setting
+    `run_on_start = false` cancels a pending startup timer.
+
+debounce_hours ~
+    Minimum time in hours between startup attempts. Accepts fractional
+    hours. Omit to disable. Timing applies only to startup checks. The
+    installer writes mason-tool-installer-debounce under stdpath('state')
+    and honors a legacy stamp under stdpath('data') until the first write.
+
+sync_timeout ~
+    Positive integer number of milliseconds to wait for a synchronous run,
+    including registry refresh. The default is ten minutes. Timeout or
+    interruption fails the run. Mason can finish an install already started.
+
+integrations ~
+    Exact registry names win. For other names, the installer consults
+    mason-lspconfig, mason-null-ls and mason-nvim-dap in that order. Each
+    enabled integration receives the original name. The first result in the
+    registry wins. Set an integration to false to avoid loading it.
+
+==============================================================================
+3. Tool entries                                 *mason-tool-installer-tools*
+
+Use a package name from :Mason or put the name at index 1 in a table. >lua
+
+    require('mason-tool-installer').setup {
+      ensure_installed = {
+        'shfmt',
+        { 'golangci-lint', version = 'v1.64.8' },
+        { 'stylua', version_range = '2.6' },
+        { 'bash-language-server', system = 'bash-language-server' },
+        { 'gopls', condition = function()
+          return vim.fn.executable('go') == 1
+        end },
+      },
+    }
+<
+version, version_range                       *mason-tool-installer-versions*
+    `version` accepts an exact tag or an explicit |version-range|. A short
+    tag such as `'1.2'` stays exact. Use `version_range = '1.2'` to accept
+    any stable 1.2 patch. Set at most one of these fields.
+
+    Examples follow |vim.version.range()| semantics.
+
+        `'^2.1.0'`            at least 2.1.0 and below 3.0.0
+        `'~1.2.3'`            at least 1.2.3 and below 1.3.0
+        `'>=1.2.3'`           at least 1.2.3
+        `'1.x'`               any stable 1.x release
+        `'1.0.0 - 2.0.0'`     at least 1.0.0 and below 2.0.0
+
+    Use a single range. Compound constraints are unsupported. Selection
+    ignores prereleases and preserves the provider's original tag, including
+    any leading v. A provider that cannot list versions or has no matching
+    stable tag causes the check to fail. Use an exact tag in that case.
+
+condition ~
+    A boolean or a function returning a boolean. A false value skips this
+    entry. The installer evaluates conditions once per entry per check.
+
+system ~
+    Set to true to skip this entry when the declared executable name is on
+    $PATH outside Mason. Supply a string for a different executable name.
+    The search skips the global Mason bin directory and the entry's custom
+    bin directory. This leaves existing installations and $PATH unchanged.
+
+Other options ~
+    `auto_update` overrides the global startup policy. Mason receives the
+    `target` string and `debug`, `force` and `strict` booleans. Mason v2
+    also accepts a `location` (InstallLocation). An install at a custom
+    location fails if Mason could remove an existing global copy.
+
+Compatible entries for the same package and installation directory share
+one job. A plain name and a pinned entry use the pin. Conflicting explicit
+options fail that job while independent jobs continue. If all entries are
+skipped, the installer avoids refreshing the registry.
+
+==============================================================================
+4. Lua API                                        *mason-tool-installer-api*
+
+Plugins can contribute entries after setup. >lua
+
+    local installer = require('mason-tool-installer')
+    installer.register { 'shellcheck', { 'shfmt', system = true } }
+    local ok = installer.check_install(false, true)
+<
+                                                *mason-tool-installer.setup()*
+setup({settings})
+    Validate and merge settings. Supplying `ensure_installed` replaces the
+    list. Omitted settings retain their current values. A check already
+    underway keeps its original configuration.
+
+                                             *mason-tool-installer.register()*
+register({tools})
+    Append a list of entries for the next check. Invalid entries reject
+    the entire registration. Call |:MasonToolsInstall| to check immediately.
+
+                                        *mason-tool-installer.check_install()*
+check_install({force_update}, {sync})
+    Pass true for Update, false for Install, or nil for the startup update
+    policy. This call bypasses the startup delay and debounce. With `sync`
+    true it returns a success boolean. With `sync` false or omitted it
+    returns nil and finishes asynchronously. This API never quits Neovim.
+
+                                                *mason-tool-installer.clean()*
+clean({opts})
+    Pass `{ dry_run = true }` to preview or omit the argument to uninstall.
+    Returns a sorted list of planned names or nil when validation of the
+    removal plan fails. See |:MasonToolsClean|.
+
+                                         *mason-tool-installer.run_on_start()*
+run_on_start()
+    Reschedule the startup check using the current settings. The plugin
+    normally calls this automatically.
+
+==============================================================================
+5. Events                                      *mason-tool-installer-events*
+
+These |User| events belong to one install or update run, including startup.
+
+                                                   *MasonToolsStartingInstall*
+MasonToolsStartingInstall
+    Fires once before the first install. Skipped when no install starts.
+
+                                                   *MasonToolsUpdateCompleted*
+MasonToolsUpdateCompleted
+    Fires once when the check ends, including on failure, timeout or a
+    no-op. The `data` list contains only successfully installed or updated
+    package names. An empty list can also mean a failed check. >lua
+
+    vim.api.nvim_create_autocmd('User', {
+      pattern = 'MasonToolsUpdateCompleted',
+      callback = function(event)
+        print(vim.inspect(event.data))
+      end,
+    })
+<
+==============================================================================
+6. Troubleshooting                             *mason-tool-installer-health*
+
+:checkhealth mason-tool-installer
+    Check Mason setup, configured names, aliases and conflicts using the
+    local registry. This diagnostic skips user conditions, downloads and
+    installations. Use :MasonUpdate to refresh an empty or stale registry.
+
+If a name fails to resolve, check :Mason and the enabled integrations. If
+startup skips a tool, check its condition and system executable, then run
+|:MasonToolsInstall| to bypass startup timing. For builds or version lookup
+failures, inspect |:messages| and :MasonLog and run :checkhealth mason.
+
+vim:tw=78:ts=8:ft=help:norl:

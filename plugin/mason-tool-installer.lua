@@ -17,20 +17,44 @@ else
   vim.api.nvim_create_autocmd('VimEnter', { once = true, callback = on_start })
 end
 
--- Update passes true to upgrade unpinned tools. Install passes false to install
--- missing tools and correct pins. The second argument makes Sync wait for completion.
+-- Only explicit headless sync commands own the exit status. Lua callers can
+-- inspect the boolean result and decide how to handle a failed run.
+local function check(update, sync)
+  local ok, success = pcall(require('mason-tool-installer').check_install, update, sync)
+  if not ok then
+    vim.notify(tostring(success), vim.log.levels.ERROR, { title = 'mason-tool-installer' })
+  end
+  if
+    sync
+    and (not ok or not success)
+    and vim.tbl_contains(vim.v.argv, '--headless')
+    and #vim.api.nvim_list_uis() == 0
+  then
+    vim.cmd 'cquit 1'
+  end
+end
+
 vim.api.nvim_create_user_command('MasonToolsUpdate', function()
-  require('mason-tool-installer').check_install(true)
-end, {})
+  check(true, false)
+end, { desc = 'Install missing tools and update installed tools' })
 vim.api.nvim_create_user_command('MasonToolsUpdateSync', function()
-  require('mason-tool-installer').check_install(true, true)
-end, {})
+  check(true, true)
+end, { desc = 'Update tools and wait for completion' })
 vim.api.nvim_create_user_command('MasonToolsInstall', function()
-  require('mason-tool-installer').check_install(false)
-end, {})
+  check(false, false)
+end, { desc = 'Install missing tools and enforce versions' })
 vim.api.nvim_create_user_command('MasonToolsInstallSync', function()
-  require('mason-tool-installer').check_install(false, true)
-end, {})
-vim.api.nvim_create_user_command('MasonToolsClean', function()
-  require('mason-tool-installer').clean()
-end, {})
+  check(false, true)
+end, { desc = 'Install tools and wait for completion' })
+vim.api.nvim_create_user_command('MasonToolsClean', function(command)
+  if command.args ~= '' and command.args ~= '--dry-run' then
+    error 'Usage: MasonToolsClean [--dry-run]'
+  end
+  require('mason-tool-installer').clean { dry_run = command.args == '--dry-run' }
+end, {
+  desc = 'Remove unlisted Mason packages or preview with --dry-run',
+  nargs = '?',
+  complete = function()
+    return { '--dry-run' }
+  end,
+})
