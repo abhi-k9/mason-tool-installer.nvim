@@ -2,7 +2,7 @@ assert(vim.fn.has 'nvim-0.12' == 1, 'mason-tool-installer.nvim requires Neovim 0
 
 local config = require 'mason-tool-installer.config'
 local startup = require 'mason-tool-installer.startup'
-local M = {}
+local M = { supports_install_condition = true }
 
 ---@param settings? MasonToolInstallerSettings
 function M.setup(settings)

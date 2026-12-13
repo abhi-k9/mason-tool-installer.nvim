@@ -161,6 +161,16 @@ condition ~
     A boolean or a function returning a boolean. A false value skips this
     entry. The installer evaluates conditions once per entry per check.
 
+install_condition ~
+    A synchronous function taking the resolved Mason package name. Use it
+    for expensive prerequisites. It runs only for pending installs or
+    updates after registry refresh, version checks and active installs.
+    Compatible duplicates share each distinct function once per location
+    in declaration order. False skips the job without a start event. Errors
+    and non-boolean results fail the job. Both stop further checks for this
+    job. Cleanup and health never call it. Older checkouts lack the flag
+    require('mason-tool-installer').supports_install_condition.
+
 system ~
     Set to true to skip this entry when the declared executable name is on
     $PATH outside Mason. Supply a string for a different executable name.

@@ -155,8 +155,99 @@ test('configuration snapshots and dynamic registration', function(f)
   equal('1.0.0', installed_version(f, 'tool'))
 end)
 
+test('installation checks only guard actual work after refresh', function(f)
+  local calls, ready, refreshed = 0, false, false
+  local refresh = f.registry.refresh
+  f.registry.refresh = function(callback)
+    refresh(function(...)
+      refreshed = true
+      callback(...)
+    end)
+  end
+  local function check(name)
+    equal(true, refreshed)
+    equal('tool', name)
+    calls = calls + 1
+    return ready
+  end
+  local entry = { [1] = 'tool', version = '1.0.0', install_condition = check }
+  f.installer.setup {
+    ensure_installed = { 'tool', entry, entry, { [1] = 'spare', condition = false, install_condition = check } },
+  }
+  equal(true, f.installer.check_install(false, true))
+  equal(1, calls)
+  equal(0, starts)
+  equal({ {} }, results)
+  ready = true
+  vim.cmd 'MasonToolsInstallSync'
+  vim.cmd 'MasonToolsUpdateSync'
+  equal('1.0.0', installed_version(f, 'tool'))
+  equal(2, calls)
+  entry.version = nil
+  f.installer.setup { ensure_installed = { entry } }
+  equal(true, f.installer.check_install(nil, true))
+  equal(2, calls)
+  ready = false
+  vim.cmd 'MasonToolsUpdateSync'
+  equal('1.0.0', installed_version(f, 'tool'))
+  equal({}, f.installer.clean { dry_run = true })
+  equal(3, calls)
+  ready = true
+  vim.cmd 'MasonToolsUpdateSync'
+  vim.cmd 'MasonToolsUpdateSync'
+  equal('2.0.0', installed_version(f, 'tool'))
+  equal(4, calls)
+  equal(2, starts)
+end)
+
+test('all installation checks must pass and invalid results fail only that job', function(f)
+  local function allow()
+    return true
+  end
+  f.installer.setup {
+    ensure_installed = {
+      { [1] = 'tool', install_condition = allow },
+      {
+        [1] = 'tool',
+        install_condition = function()
+          return false
+        end,
+      },
+      {
+        [1] = 'broken',
+        install_condition = function()
+          error 'cannot check'
+        end,
+      },
+      {
+        [1] = 'solidity',
+        install_condition = function()
+          return nil
+        end,
+      },
+      'spare',
+    },
+  }
+  equal(false, f.installer.check_install(false, true))
+  contains 'cannot check'
+  contains 'install_condition result'
+  equal({ { 'spare' } }, results)
+  equal(false, f.registry.is_installed 'tool')
+end)
+
 test('overlap and per-run events', function(f)
-  f.installer.setup { ensure_installed = { 'spare' } }
+  local checks = 0
+  f.installer.setup {
+    ensure_installed = {
+      {
+        [1] = 'spare',
+        install_condition = function()
+          checks = checks + 1
+          return true
+        end,
+      },
+    },
+  }
   vim.cmd 'MasonToolsInstall'
   equal(nil, f.installer.clean())
   contains 'Wait for pending installer checks'
@@ -164,6 +255,7 @@ test('overlap and per-run events', function(f)
   wait_for(function()
     return #results == 2
   end)
+  equal(1, checks)
   equal({ 'spare' }, vim.list_extend(vim.deepcopy(results[1]), results[2]))
   equal(1, starts)
 end)

@@ -162,6 +162,17 @@ local function ensure_package(job, update, start)
       error('installing at this location would remove the global Mason installation', 0)
     end
   end
+  -- Only pending work pays for prerequisites. A veto is a successful skip,
+  -- so it must precede both the start event and Mason's install handle.
+  if job.checks then
+    for _, check in ipairs(job.checks) do
+      local ready = check(pkg.name)
+      vim.validate('install_condition result', ready, 'boolean')
+      if not ready then
+        return false
+      end
+    end
+  end
   opts.version = version
   start(pkg.name, version)
   local ok, reason = async.promisify(v1 and install_v1 or pkg.install)(pkg, opts)
