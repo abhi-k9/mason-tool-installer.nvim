@@ -110,7 +110,15 @@ Update commands override both values. Exact pins and range limits always apply.
   for available tags and selects the highest stable match. If the provider
   cannot list versions, use an exact tag.
 - `condition` accepts a boolean or a function returning a boolean. A false
-  result skips the entry for this run.
+  result skips the entry before registry refresh.
+- Use `install_condition = function(name) return vim.fn.executable('npm') == 1 end`
+  for installation prerequisites. The installer passes the canonical package
+  name only when an install or update is needed after refresh and version
+  resolution. A false result skips the job successfully without a start event.
+  Exceptions and non-boolean results fail the job. Compatible duplicates share
+  each distinct callback once, in declaration order, stopping at the first
+  veto. Cleanup and health checks never invoke these callbacks. Clients that
+  support older checkouts can test `require('mason-tool-installer').supports_install_condition`.
 - `system = true` skips the entry when an executable with the declared name
   exists on `PATH` outside Mason. Use `system = 'lua-language-server'` to check
   a specific executable. This setting leaves existing installs and PATH order
@@ -168,7 +176,7 @@ vim.api.nvim_create_autocmd('User', {
   `:checkhealth mason-tool-installer`. Prefer the package name from `:Mason`
   if an alias plugin is missing.
 - **No startup install** — Check `run_on_start`, `start_delay`, `debounce_hours`,
-  `condition` and `system`. A manual Install bypasses startup timing.
+  `condition`, `system` and `install_condition`. A manual Install bypasses startup timing.
 - **Version lookup or build failed** — Check `:MasonLog`, the provider's tags
   and `:checkhealth mason`. A sync timeout ends the wait. Mason may still be
   finishing an installation it already started.

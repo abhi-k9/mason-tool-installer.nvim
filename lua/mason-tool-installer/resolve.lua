@@ -22,7 +22,7 @@ local function on_path(entry)
   return false
 end
 
--- Evaluate predicates once, before doing registry or optional integration work.
+-- Evaluate eligibility once, before doing registry or optional integration work.
 function M.active(entries, report)
   local active = {}
   for _, entry in ipairs(entries) do
@@ -100,6 +100,13 @@ local function merge(job, entry)
         return key
       end
       job[key] = value
+    end
+  end
+  -- A plain name or an alias must never bypass another entry's prerequisite.
+  if entry.install_condition then
+    job.checks = job.checks or {}
+    if not vim.list_contains(job.checks, entry.install_condition) then
+      table.insert(job.checks, entry.install_condition)
     end
   end
   for key, value in pairs(entry.opts) do

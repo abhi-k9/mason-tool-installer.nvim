@@ -4,6 +4,7 @@
 ---@field version_range? string Range including partial versions such as 1.2
 ---@field auto_update? boolean Override the startup update policy
 ---@field condition? boolean|fun():boolean
+---@field install_condition? fun(name:string):boolean Check prerequisites only for pending installs
 ---@field system? boolean|string Skip when this executable exists outside Mason
 
 ---@alias MasonToolEntry string|MasonToolOptions
@@ -46,6 +47,7 @@ local option_types = {
   location = 'table',
   auto_update = 'boolean',
   condition = { 'boolean', 'function' },
+  install_condition = 'function',
   system = { 'boolean', 'string' },
 }
 
@@ -116,6 +118,7 @@ local function entry_for(item, index)
   return {
     name = item[1],
     condition = item.condition,
+    install_condition = item.install_condition,
     system = item.system,
     auto_update = item.auto_update,
     version_range = spec,
